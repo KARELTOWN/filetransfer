@@ -1,0 +1,2 @@
+export const cryptFileKey="140287bc23bfb9897bc903a15d898640492e56d05c55b58cd9ec55ef53b654b2"
+export const cryptSimpleDataSecretKey = "GvtwrKkbaMCw8sjK9JyKiZUwWg3iK7Qm"
