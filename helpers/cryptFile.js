@@ -1,10 +1,8 @@
 import crypto from "crypto";
-import path from "path";
-import fs from "fs";
-import { directory } from "../index.js";
-import moment from "moment";
+import { v7 } from "uuid";
 import { cryptFileKey } from "../config/keys.js";
 const key = Buffer.from(cryptFileKey, "hex");
+
 export const cryptFile = (file) => {
   try {
     let iv = crypto.randomBytes(12);
@@ -17,28 +15,23 @@ export const cryptFile = (file) => {
     let encrypt_file = Buffer.concat([encrypt, cipher.final()]);
     let authToken = cipher.getAuthTag();
     let file_iv_auth = Buffer.concat([iv, authToken, encrypt_file]);
-    let storage_path = path.join(directory, "storage");
-    if (!fs.existsSync(storage_path)) {
-      fs.mkdirSync(storage_path);
-    }
+
     let fileParts = file.originalname.split(".");
     fileParts.pop();
     let original_file_name = fileParts.join("");
-    let file_name = Date.now() + "_" + original_file_name + ".enc";
-    let result = fs.writeFileSync(
-      path.join(storage_path, file_name),
-      file_iv_auth
-    );
-    return `${file_name}`;
+    let file_name = Date.now() + "_" + v7() + "_" + original_file_name + ".enc";
+    return {
+      buffer: file_iv_auth,
+      filename: file_name,
+    };
   } catch (err) {
     console.log("Erreur cryptage", err);
   }
 };
 
-export const decryptFile = (file_path) => {
+export const decryptFile = (buffer) => {
   return new Promise((resolve, reject) => {
     try {
-      let buffer = fs.readFileSync(file_path);
       let iv = buffer.slice(0, 12);
       let authToken = buffer.slice(12, 28);
       let encrypt_file = buffer.slice(28);

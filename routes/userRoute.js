@@ -20,6 +20,6 @@ userRoute.get("/users", isAuthentificate, (req, res) => {
 
 userRoute.post("/forgot_password", validateEmailInBody, generateResetLink);
 userRoute.post("/reset_password", validateResetPassword, resetPassword);
-userRoute.get("/deconnect", isAuthentificate, deconnect);
+userRoute.get("/logout", isAuthentificate, deconnect);
 
 export default userRoute;

@@ -1,9 +1,8 @@
 import jwt from "jsonwebtoken";
-import { decrypt } from "../helpers/encrypt.js";
 
 const downloadMiddleware = (req, res, next) => {
   try {
-    let download_token = req.headers["download-token"];
+    let download_token = req.body.downloadToken;
 
     if (download_token) {
       jwt.verify(download_token, process.env.authKey, async (err, decoded) => {
@@ -13,7 +12,7 @@ const downloadMiddleware = (req, res, next) => {
             .status(403)
             .json({ message: "Download token expiré" });
         }
-        if (decoded.uniqueTransferId !== req.body.transfer_id) {
+        if (decoded.id !== req.body.transfer_id) {
           return res
             .status(403)
             .json({ message: "Accès non autorisé" });

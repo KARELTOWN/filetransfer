@@ -1,12 +1,13 @@
-import { body, param, validationResult } from "express-validator";
+import { body } from "express-validator";
 import validateError from "./validateError.js";
 import moment from "moment";
-import bcrypt from "bcrypt";
-import Transfer from "../models/Transfer.js";
-import File from "../models/File.js";
-import fs from "fs";
-import path from "path";
-import { directory } from "../index.js";
+import authService from "../services/authService.js";
+import transferRepository from "../repository/transferRepository.js";
+import dateService from "../services/dateService.js";
+import userService from "../services/userService.js";
+import fileRepository from "../repository/fileRepository.js";
+import validator from "validator";
+import userRepository from "../repository/userRepository.js";
 export const validateCreateTransfer = [
   body("receivers")
     .isArray({ min: 1 })
@@ -22,14 +23,14 @@ export const validateCreateTransfer = [
     .notEmpty()
     .withMessage("La durée est obligatoire")
     .custom((value) => {
-      let timeout_date = moment().add(value, "seconds");
+      let timeout_date = moment().add(value, "minutes");
       if (!timeout_date.isValid()) {
-        throw new Error("Une durée en seconde est attendu");
+        throw new Error("Une durée en minute est attendue");
       }
       return true;
     }),
   body("password")
-    .optional()
+    .optional({ checkFalsy: true })
     .isStrongPassword()
     .withMessage("Un mot de passe fort est attendu"),
   validateError,
@@ -37,14 +38,13 @@ export const validateCreateTransfer = [
 
 export const validatorCreateDownloadToken = [
   body("email")
-    .notEmpty()
-    .withMessage("Email obligatoire")
+    .optional({checkFalsy: true})
     .isEmail()
     .withMessage("Un email est attendu")
     .normalizeEmail(),
 
   body("password")
-    .optional()
+    .optional({ checkFalsy: true })
     .isStrongPassword({
       minLength: 8,
       minLowercase: 1,
@@ -58,34 +58,42 @@ export const validatorCreateDownloadToken = [
     .withMessage("L'id du transfert est obligatoire")
     .custom(async (value, { req }) => {
       let { password } = req.body;
-      console.log('password', password)
-      let transfer_exist = await Transfer.findOne({
-        where: {
-          uniqueTransferId: value,
-        },
-      });
-      console.log('store pass', transfer_exist.password)
+      let transfer_exist = await transferRepository().findById(value);
       if (!transfer_exist) {
         throw new Error("Transfer non trouvé");
       }
-      let now = moment.now();
-      let timeout = moment(transfer_exist.expired_at);
-      if (timeout.isBefore(now)) {
+      let isAfter = dateService().compareNowIsAfterDate(
+        transfer_exist.expired_at,
+      );
+      if (isAfter) {
         throw new Error("Le transfert a expiré");
       } else {
-        if (transfer_exist.receiver !== req.body.email) {
-          throw new Error("Accès non autorisé");
-        } else if (transfer_exist.password && password !== undefined) {
-          console.log('fff')
-          let same_password = await bcrypt.compare(
+        const user = authService().getUserFromRequest(req) || null;
+        const receiver = user ? user.email : req.body.email;
+        if (validator.isUUID(transfer_exist.receiver, "all")) {
+          let transfer_receiver = await userRepository().findById(
+            transfer_exist.receiver,
+          );
+          if (transfer_receiver?.email !== receiver) {
+            throw new Error("Accès non autorisé");
+          }
+        } else if (validator.isEmail(transfer_exist.receiver)) {
+          if (transfer_exist.receiver !== receiver) {
+            throw new Error("Accès non autorisé");
+          }
+        }
+        console.log('password', transfer_exist.password)
+                console.log('password', password)
+
+        if (transfer_exist.password && password !== undefined) {
+          let same_password = await userService().comparePassword(
             password,
-            transfer_exist.password
+            transfer_exist.password,
           );
           if (!same_password) {
             throw new Error("Mot de passe erroné");
           }
         } else if (transfer_exist.password && password == undefined) {
-          console.log('ffd')
           throw new Error("Mot de passe requis");
         }
       }
@@ -99,17 +107,15 @@ export const validatorGetTransferFiles = [
     .notEmpty()
     .withMessage("L'id du transfert est obligatoire")
     .custom(async (value, { req }) => {
-      let transfer_exist = await Transfer.findOne({
-        where: {
-          uniqueTransferId: value,
-        },
-      });
+      let transfer_exist = await transferRepository().findById(value);
       if (!transfer_exist) {
         throw new Error("Transfer non trouvé");
       }
-      let now = moment.now();
-      let timeout = moment(transfer_exist.expired_at);
-      if (timeout.isBefore(now)) {
+      let isAfter = dateService().compareNowIsAfterDate(
+        transfer_exist.expired_at,
+      );
+
+      if (isAfter) {
         throw new Error("Le transfert a expiré");
       }
       return true;
@@ -121,11 +127,9 @@ export const validateDownloadTransferFile = [
   body("file_id")
     .notEmpty()
     .withMessage("Identifiant obligatoire")
-    .custom(async (value, {req}) => {
-      let file_found = await File.findByPk(value);
+    .custom(async (value, { req }) => {
+      let file_found = await fileRepository().findById(value);
       if (!file_found) {
-        throw new Error("Fichier non trouvé");
-      } else if (!fs.existsSync(path.join(directory, file_found.path))) {
         throw new Error("Fichier non trouvé");
       }
       req.body.file_found = file_found;

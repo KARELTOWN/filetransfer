@@ -1,11 +1,11 @@
 import { body } from "express-validator";
 import validateError from "./validateError.js";
-import User from "../models/User.js";
 import { decrypt } from "../helpers/encrypt.js";
-import VerifiedCode from "../models/VerifiedCode.js";
-import bcrypt from "bcrypt";
-import moment from "moment";
-import ResetPassword from "../models/ResetPassword.js";
+import userRepository from "../repository/userRepository.js";
+import verifiedCodeRepository from "../repository/verifedCodeRepository.js";
+import userService from "../services/userService.js";
+import resetPasswordRepository from "../repository/resetPasswordRepository.js";
+import dateService from "../services/dateService.js";
 export const validateRegister = [
   body("firstname")
     .notEmpty()
@@ -28,7 +28,7 @@ export const validateRegister = [
     .withMessage("Un email est attendu")
     .normalizeEmail()
     .custom(async (value) => {
-      let user = await User.findOne({ where: { email: value } });
+      let user = await userRepository().findByEmail(value);
       if (user) {
         throw new Error("Le compte existe déjà");
       }
@@ -66,24 +66,26 @@ export const validateConfirmRegister = [
     .withMessage("Le code doit avoir 5 chiffres")
     .isNumeric()
     .custom(async (value, { req }) => {
+      console.log("token", req.body.token);
       let email = decrypt(req.body.token);
-      console.log("email", email);
-      let user_find = await User.findOne({ where: { email: email } });
+      let user_find = await userRepository().findByEmail(email);
       if (!user_find) {
         throw new Error("Utilisateur non trouvé");
       }
-      let line_find = await VerifiedCode.findOne({
-        where: {
-          code: value,
-          userId: user_find.id,
-          used_at: null,
-          type: "register",
-        },
-      });
+      console.log("email", email);
+      console.log("user_find", user_find.id);
+
+      let line_find = await verifiedCodeRepository().findOne(
+        value,
+        user_find.id,
+      );
+      console.log("line_findemail", line_find);
+
       if (line_find) {
-        let now = moment();
-        let expired_at = moment(line_find.expired_at);
-        if (now.isSameOrBefore(expired_at)) {
+        let rs = dateService().compareNowIsSameOrBeforeDate(
+          line_find.expired_at,
+        );
+        if (rs) {
           req.verified_code = line_find;
           return true;
         } else {
@@ -114,11 +116,17 @@ export const validateLogin = [
     })
     .withMessage("Mot de passe fort attendu")
     .custom(async (value, { req }) => {
-      let user = await User.unscoped().findOne({ where: { email: req.body.email } });
+      let user = await userRepository().findByEmail(req.body.email, true);
       if (!user) {
         throw new Error("Email ou mot de passe incorrecte");
       }
-      let password_correct = await bcrypt.compare(value, user.password);
+      if (user.is_active === false) {
+        throw new Error("Ce compte est inactif");
+      }
+      let password_correct = await userService().comparePassword(
+        value,
+        user.password,
+      );
       if (password_correct === true) {
         req.user = user;
         return true;
@@ -135,8 +143,8 @@ export const validateEmailInBody = [
     .isEmail()
     .withMessage("Un email est attendu")
     .normalizeEmail()
-    .custom(async (value, {req}) => {
-      let user = await User.findOne({ where: { email: value } });
+    .custom(async (value, { req }) => {
+      let user = await userRepository().findByEmail(value);
       if (!user) {
         throw new Error("Compte non trouvé");
       }
@@ -150,14 +158,13 @@ export const validateResetPassword = [
   body("token")
     .notEmpty()
     .withMessage("Information invalide")
-    .custom(async (value, {req}) => {
+    .custom(async (value, { req }) => {
       let email = decrypt(value);
-      console.log('emailoiii', email)
-      let user = await User.findOne({ where: { email: email } });
+      let user = await userRepository().findByEmail(email);
       if (!user) {
         throw new Error("Lien invalide");
       }
-      let reset_link = await ResetPassword.findOne({
+      let reset_link = await resetPasswordRepository().findOne({
         userId: user.id,
         token: value,
         used_at: null,
@@ -166,12 +173,11 @@ export const validateResetPassword = [
         throw new Error("Lien invalide");
       }
 
-      let now = moment();
-      let expired_at = moment(reset_link.expired_at);
-      console.log("now", now)
-            console.log("expired_at", expired_at)
+      let rs = dateService().compareNowIsSameOrBeforeDate(
+        reset_link.expired_at,
+      );
 
-      if (now.isSameOrBefore(expired_at)) {
+      if (rs) {
         req.reset_password = reset_link;
         return true;
       } else {
@@ -189,13 +195,13 @@ export const validateResetPassword = [
       minUppercase: 1,
     })
     .withMessage("Mot de passe fort attendu")
-    .custom(async (value, {req}) => {
+    .custom(async (value, { req }) => {
       let email = decrypt(req.body.token);
-      let user = await User.unscoped().findOne({ where: { email: email } });
+      let user = await userRepository().findByEmail(email, true);
       if (!user) {
         throw new Error("Lien invalide");
       }
-      let issame = await bcrypt.compare(value, user.password);
+      let issame = await userService().comparePassword(value, user.password);
       if (issame === true) {
         throw new Error("Ce mot de passe correspond à l'ancien");
       }
